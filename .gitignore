@@ -1,0 +1,29 @@
+# Byte-compiled / artifacts
+/target
+/build
+/dist
+node_modules/
+.cache/
+
+# Media & model weights (do not commit large binaries)
+*.mp4
+*.mkv
+*.webm
+*.wav
+*.mp3
+*.mid
+*.midi
+*.onnx
+*.ort
+*.pt
+*.pth
+*.safetensors
+models/
+tmp/
+uploads/
+
+# OS / Editor
+.DS_Store
+.vscode/
+.idea/
+*.swp

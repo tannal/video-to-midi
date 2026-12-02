@@ -1,10 +1,22 @@
-use crate::audio::{extract_mono_pcm, fuse_audio_velocity, InferenceBackend};
+use crate::audio::{
+    extract_mono_pcm, fuse_audio_velocity, transcribe_audio_polyphonic, InferenceBackend,
+};
 use crate::ingest::{download_youtube, extract_frame_at, probe_video};
 use crate::keyboard::detect_keyboard;
 use crate::roll::{analyze_single_frame, estimate_vertical_shift, stitch_sparse_keyframes};
 use crate::types::{AnalysisResult, RgbFrame};
 use anyhow::{bail, Context, Result};
 use std::path::Path;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TranscribeMode {
+    /// Auto-detect Synthesia keyboard across multiple timestamps; seamlessly fall back to polyphonic Audio-to-MIDI
+    Auto,
+    /// Force Synthesia vision sparse-stitching
+    Vision,
+    /// Force pure-Rust Constant-Q polyphonic Audio-to-MIDI (works on any piano cover, MV, or audio file)
+    Audio,
+}
 
 pub fn analyze_image_file(path: &Path, span_sec: f64, bpm: f64) -> Result<AnalysisResult> {
     let img = image::open(path)
@@ -16,33 +28,57 @@ pub fn analyze_image_file(path: &Path, span_sec: f64, bpm: f64) -> Result<Analys
     Ok(analyze_single_frame(&frame, &kb, span_sec, bpm))
 }
 
-/// End-to-end 2026 SOTA video transcription:
-/// 1. Probe video & grab a calibration frame to detect 88-key keyboard layout.
-/// 2. Calibrate exact scroll speed `v` (px/sec) using 2 closely-spaced frames (dt = 0.25s).
-/// 3. Compute optimal sparse sampling interval Δt ≈ 1.5s–2.5s (100x fewer frames than 60fps!).
-/// 4. Stitch clean middle bands into a global spatio-temporal Piano Roll.
-/// 5. Fuse audio RMS velocity for expressive dynamics.
+/// End-to-end 2026 SOTA transcription:
+/// - Mode::Audio -> Pure-Rust Constant-Q polyphonic Audio-to-MIDI directly.
+/// - Mode::Auto  -> Probes 3 timestamps (15%, 40%, 65%) for a Synthesia keyboard:
+///     * If detected: Sparse Spatio-Temporal Roll Stitching (1.5s–2.5s) + Audio Velocity Fusion
+///     * If not detected (real piano cover, overhead camera, sheet music, MV, audio-only):
+///       Automatically falls back to Pure-Rust Constant-Q Polyphonic Audio-to-MIDI!
 pub fn transcribe_video_file(
     path: &Path,
     bpm: f64,
     backend: InferenceBackend,
+    mode: TranscribeMode,
 ) -> Result<AnalysisResult> {
-    let meta = probe_video(path)?;
-    if meta.duration_sec <= 0.1 {
-        bail!("video duration too short ({:.2}s)", meta.duration_sec);
+    if mode == TranscribeMode::Audio {
+        return transcribe_audio_polyphonic(path, bpm, backend);
     }
 
-    // Grab calibration frame at 20% into video (past intro/fade-in)
-    let cal_t = (meta.duration_sec * 0.20).min((meta.duration_sec - 0.5).max(0.0));
-    let cal_frame = extract_frame_at(path, &meta, cal_t)?;
+    // Probe video stream; if input is audio-only (e.g. .mp3/.wav/.m4a), route directly to audio engine
+    let meta = match probe_video(path) {
+        Ok(m) if m.duration_sec > 0.1 => m,
+        Ok(_) if mode == TranscribeMode::Auto => {
+            return transcribe_audio_polyphonic(path, bpm, backend);
+        }
+        Err(_) if mode == TranscribeMode::Auto => {
+            return transcribe_audio_polyphonic(path, bpm, backend);
+        }
+        Ok(m) => bail!("video duration too short ({:.2}s)", m.duration_sec),
+        Err(e) => return Err(e),
+    };
 
-    let kb = match detect_keyboard(&cal_frame) {
+    // Probe 3 timestamps (15%, 40%, 65%) to survive intros, fades, or title cards
+    let mut detected_kb = None;
+    for frac in [0.15, 0.40, 0.65] {
+        let cal_t = (meta.duration_sec * frac).min((meta.duration_sec - 0.5).max(0.0));
+        if let Ok(cal_frame) = extract_frame_at(path, &meta, cal_t) {
+            if let Some(kb) = detect_keyboard(&cal_frame) {
+                detected_kb = Some(kb);
+                break;
+            }
+        }
+    }
+
+    let kb = match detected_kb {
         Some(kb) => kb,
         None => {
-            bail!(
-                "No Synthesia piano keyboard detected in video. Non-Synthesia videos route to Audio-to-MIDI fallback ({}).",
-                backend.description()
+            if mode == TranscribeMode::Vision {
+                bail!("No Synthesia piano keyboard detected in video (try --mode auto or --mode audio).");
+            }
+            eprintln!(
+                "[auto] No Synthesia keyboard detected -> switching to Polyphonic Audio-to-MIDI..."
             );
+            return transcribe_audio_polyphonic(path, bpm, backend);
         }
     };
 
@@ -104,9 +140,10 @@ pub fn transcribe_youtube_url(
     work_dir: &Path,
     bpm: f64,
     backend: InferenceBackend,
+    mode: TranscribeMode,
     cookies: Option<&Path>,
     cookies_from_browser: Option<&str>,
 ) -> Result<AnalysisResult> {
     let video_path = download_youtube(url, work_dir, cookies, cookies_from_browser)?;
-    transcribe_video_file(&video_path, bpm, backend)
+    transcribe_video_file(&video_path, bpm, backend, mode)
 }

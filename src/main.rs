@@ -9,7 +9,9 @@ mod types;
 
 use crate::audio::InferenceBackend;
 use crate::midi::write_midi_file;
-use crate::pipeline::{analyze_image_file, transcribe_video_file, transcribe_youtube_url};
+use crate::pipeline::{
+    analyze_image_file, transcribe_video_file, transcribe_youtube_url, TranscribeMode,
+};
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
@@ -40,9 +42,9 @@ enum Commands {
         #[arg(long, default_value_t = 120.0)]
         bpm: f64,
     },
-    /// Transcribe a local video or YouTube URL using sparse spatio-temporal roll stitching
+    /// Transcribe a local video, audio file, or YouTube URL (auto Synthesia vision + polyphonic audio fallback)
     Transcribe {
-        /// Local video path OR YouTube URL (https://...)
+        /// Local video/audio path OR YouTube URL (https://...)
         input: String,
         /// Output MIDI path
         #[arg(short, long, default_value = "output.mid")]
@@ -53,7 +55,10 @@ enum Commands {
         /// Tempo BPM for MIDI export
         #[arg(long, default_value_t = 120.0)]
         bpm: f64,
-        /// Hardware inference backend for Audio-to-MIDI fallback (cpu | cuda | tenstorrent)
+        /// Engine mode: auto (Synthesia vision + audio fallback) | vision | audio
+        #[arg(long, default_value = "auto")]
+        mode: String,
+        /// Hardware inference backend for Audio-to-MIDI (cpu | cuda | tenstorrent)
         #[arg(long, default_value = "cpu")]
         backend: String,
         /// Optional Netscape cookies.txt file for authenticated YouTube downloads
@@ -93,6 +98,7 @@ fn main() -> Result<()> {
             midi,
             json,
             bpm,
+            mode,
             backend,
             cookies,
             cookies_from_browser,
@@ -102,6 +108,11 @@ fn main() -> Result<()> {
                 "tenstorrent" | "tt" => InferenceBackend::TenstorrentTtForge,
                 _ => InferenceBackend::CpuOnnx,
             };
+            let tmode = match mode.as_str() {
+                "vision" => TranscribeMode::Vision,
+                "audio" => TranscribeMode::Audio,
+                _ => TranscribeMode::Auto,
+            };
             let res = if input.starts_with("http://") || input.starts_with("https://") {
                 let tmp = std::env::temp_dir().join("video-to-midi-yt");
                 std::fs::create_dir_all(&tmp)?;
@@ -110,11 +121,12 @@ fn main() -> Result<()> {
                     &tmp,
                     bpm,
                     hw,
+                    tmode,
                     cookies.as_deref(),
                     cookies_from_browser.as_deref(),
                 )?
             } else {
-                transcribe_video_file(std::path::Path::new(&input), bpm, hw)?
+                transcribe_video_file(std::path::Path::new(&input), bpm, hw, tmode)?
             };
             write_midi_file(&midi, &res.notes, res.bpm)?;
             if let Some(jp) = json {

@@ -1,6 +1,8 @@
 use crate::audio::InferenceBackend;
 use crate::midi::encode_midi;
-use crate::pipeline::{analyze_image_file, transcribe_video_file, transcribe_youtube_url};
+use crate::pipeline::{
+    analyze_image_file, transcribe_video_file, transcribe_youtube_url, TranscribeMode,
+};
 use crate::types::AnalysisResult;
 use anyhow::Result;
 use serde::Deserialize;
@@ -64,6 +66,7 @@ pub fn run_server(addr: &str) -> Result<()> {
                             &tmp_dir,
                             bpm,
                             InferenceBackend::CpuOnnx,
+                            TranscribeMode::Auto,
                             None,
                             None,
                         ) {
@@ -75,7 +78,7 @@ pub fn run_server(addr: &str) -> Result<()> {
                 }
             }
             (Method::Post, p) if p.starts_with("/api/upload") => {
-                // Raw file body upload with ?ext=png|mp4&bpm=120
+                // Raw file body upload with ?ext=png|mp4|mp3|wav
                 let is_image = p.contains("ext=png")
                     || p.contains("ext=jpg")
                     || p.contains("ext=jpeg")
@@ -86,6 +89,10 @@ pub fn run_server(addr: &str) -> Result<()> {
                     "jpg"
                 } else if p.contains("ext=webp") {
                     "webp"
+                } else if p.contains("ext=mp3") {
+                    "mp3"
+                } else if p.contains("ext=wav") {
+                    "wav"
                 } else {
                     "mp4"
                 };
@@ -101,7 +108,12 @@ pub fn run_server(addr: &str) -> Result<()> {
                 let res = if is_image {
                     analyze_image_file(&file_path, 2.5, 120.0)
                 } else {
-                    transcribe_video_file(&file_path, 120.0, InferenceBackend::CpuOnnx)
+                    transcribe_video_file(
+                        &file_path,
+                        120.0,
+                        InferenceBackend::CpuOnnx,
+                        TranscribeMode::Auto,
+                    )
                 };
 
                 match res {

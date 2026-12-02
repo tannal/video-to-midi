@@ -108,6 +108,14 @@ pub fn extract_frame_at(path: &Path, meta: &VideoMeta, time_sec: f64) -> Result<
     })
 }
 
+fn ytdlp_supports_js_runtimes() -> bool {
+    Command::new("yt-dlp")
+        .arg("--help")
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).contains("--js-runtimes"))
+        .unwrap_or(false)
+}
+
 /// Download a YouTube video (720p max mp4) to a temp path using yt-dlp.
 pub fn download_youtube(
     url: &str,
@@ -117,9 +125,10 @@ pub fn download_youtube(
 ) -> Result<PathBuf> {
     let out_tmpl = out_dir.join("yt_%(id)s.%(ext)s");
     let mut cmd = Command::new("yt-dlp");
+    if ytdlp_supports_js_runtimes() {
+        cmd.args(["--js-runtimes", "node"]);
+    }
     cmd.args([
-        "--js-runtimes",
-        "node",
         "--fragment-retries",
         "2",
         "-f",

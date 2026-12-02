@@ -64,6 +64,8 @@ pub fn run_server(addr: &str) -> Result<()> {
                             &tmp_dir,
                             bpm,
                             InferenceBackend::CpuOnnx,
+                            None,
+                            None,
                         ) {
                             Ok(res) => respond_result(req, &res, &last_midi),
                             Err(e) => respond_err(req, &e.to_string()),

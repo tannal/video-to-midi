@@ -56,6 +56,12 @@ enum Commands {
         /// Hardware inference backend for Audio-to-MIDI fallback (cpu | cuda | tenstorrent)
         #[arg(long, default_value = "cpu")]
         backend: String,
+        /// Optional Netscape cookies.txt file for authenticated YouTube downloads
+        #[arg(long)]
+        cookies: Option<PathBuf>,
+        /// Optional browser name to load cookies from (e.g. chrome, firefox, safari)
+        #[arg(long)]
+        cookies_from_browser: Option<String>,
     },
     /// Launch the interactive Web Piano Roll preview server
     Serve {
@@ -88,6 +94,8 @@ fn main() -> Result<()> {
             json,
             bpm,
             backend,
+            cookies,
+            cookies_from_browser,
         } => {
             let hw = match backend.as_str() {
                 "cuda" => InferenceBackend::CudaTensorRt,
@@ -97,7 +105,14 @@ fn main() -> Result<()> {
             let res = if input.starts_with("http://") || input.starts_with("https://") {
                 let tmp = std::env::temp_dir().join("video-to-midi-yt");
                 std::fs::create_dir_all(&tmp)?;
-                transcribe_youtube_url(&input, &tmp, bpm, hw)?
+                transcribe_youtube_url(
+                    &input,
+                    &tmp,
+                    bpm,
+                    hw,
+                    cookies.as_deref(),
+                    cookies_from_browser.as_deref(),
+                )?
             } else {
                 transcribe_video_file(std::path::Path::new(&input), bpm, hw)?
             };

@@ -104,7 +104,9 @@ pub fn transcribe_youtube_url(
     work_dir: &Path,
     bpm: f64,
     backend: InferenceBackend,
+    cookies: Option<&Path>,
+    cookies_from_browser: Option<&str>,
 ) -> Result<AnalysisResult> {
-    let video_path = download_youtube(url, work_dir)?;
+    let video_path = download_youtube(url, work_dir, cookies, cookies_from_browser)?;
     transcribe_video_file(&video_path, bpm, backend)
 }

@@ -109,23 +109,43 @@ pub fn extract_frame_at(path: &Path, meta: &VideoMeta, time_sec: f64) -> Result<
 }
 
 /// Download a YouTube video (720p max mp4) to a temp path using yt-dlp.
-pub fn download_youtube(url: &str, out_dir: &Path) -> Result<PathBuf> {
+pub fn download_youtube(
+    url: &str,
+    out_dir: &Path,
+    cookies: Option<&Path>,
+    cookies_from_browser: Option<&str>,
+) -> Result<PathBuf> {
     let out_tmpl = out_dir.join("yt_%(id)s.%(ext)s");
-    let status = Command::new("yt-dlp")
-        .args([
-            "-f",
-            "bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/best[height<=720][ext=mp4]/best",
-            "--merge-output-format",
-            "mp4",
-            "-o",
-            out_tmpl.to_str().context("invalid path")?,
-            url,
-        ])
+    let mut cmd = Command::new("yt-dlp");
+    cmd.args([
+        "--js-runtimes",
+        "node",
+        "--fragment-retries",
+        "2",
+        "-f",
+        "bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/best[height<=720][ext=mp4]/best",
+        "--merge-output-format",
+        "mp4",
+        "-o",
+        out_tmpl.to_str().context("invalid path")?,
+    ]);
+    if let Some(c) = cookies {
+        cmd.args(["--cookies", c.to_str().context("invalid cookies path")?]);
+    }
+    if let Some(browser) = cookies_from_browser {
+        cmd.args(["--cookies-from-browser", browser]);
+    }
+    cmd.arg(url);
+
+    let status = cmd
         .status()
         .context("failed to run yt-dlp (install yt-dlp for YouTube URL support)")?;
 
     if !status.success() {
-        bail!("yt-dlp exited with status {}", status);
+        bail!(
+            "yt-dlp exited with status {} (hint: YouTube may block datacenter IPs without --cookies or --cookies-from-browser)",
+            status
+        );
     }
 
     // Return the most recently modified .mp4 in out_dir
